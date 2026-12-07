@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "mcp-server",
+    "mcp-permissions",
     "mcp-qemu-agent",
     "mcp-qemu-agent-proto",
 ]

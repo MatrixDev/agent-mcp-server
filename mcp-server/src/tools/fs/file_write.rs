@@ -1,10 +1,10 @@
+use mcp_permissions::PermissionsGroup;
 use rmcp::ErrorData;
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use tracing::error;
 
 use crate::context::McpAgentContext;
-use crate::permissions::PermissionsGroup;
 
 ////////////////////////////////////////////////////////////////////////////////
 #[derive(Debug, Deserialize, JsonSchema)]

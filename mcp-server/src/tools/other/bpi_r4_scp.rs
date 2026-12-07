@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 
+use mcp_permissions::PermissionsGroup;
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer};
@@ -7,7 +8,6 @@ use serde::Deserialize;
 
 use crate::context::McpAgentContext;
 use crate::helpers::steam_command::StreamCommand;
-use crate::permissions::PermissionsGroup;
 use crate::tools::other::BPI_R4_DESTINATION;
 
 ////////////////////////////////////////////////////////////////////////////////

@@ -14,12 +14,15 @@ impl PathResolver {
     ////////////////////////////////////////////////////////////////////////////////
     pub fn new(current_dir: impl AsRef<Path>) -> anyhow::Result<Self> {
         let home_dir = std::env::home_dir().ok_or_else(|| anyhow!("home directory not found"))?;
-        let current_dir = current_dir.as_ref().to_path_buf();
+        Ok(Self::with_home_dir(home_dir, current_dir))
+    }
 
-        Ok(Self {
-            home_dir: Arc::from(home_dir),
-            current_dir: Arc::from(current_dir),
-        })
+    ////////////////////////////////////////////////////////////////////////////////
+    pub fn with_home_dir(home_dir: impl AsRef<Path>, current_dir: impl AsRef<Path>) -> Self {
+        Self {
+            home_dir: Arc::from(home_dir.as_ref()),
+            current_dir: Arc::from(current_dir.as_ref()),
+        }
     }
 
     ////////////////////////////////////////////////////////////////////////////////

@@ -1,13 +1,12 @@
 mod context;
 mod helpers;
-mod path_resolver;
-mod permissions;
 mod tools;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, OnceLock};
 
 use clap::{Parser, Subcommand};
+use mcp_permissions::PathResolver;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{Content, InitializeRequestParams, InitializeResult};
 use rmcp::service::RequestContext;
@@ -16,12 +15,13 @@ use rmcp::transport::streamable_http_server::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
 use tokio::sync::Mutex;
-use tracing::{error, info, instrument};
+use tracing::{info, instrument};
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::context::McpAgentContext;
+use crate::helpers::errors::mcp_internal_error;
 use crate::tools::exec::cargo::CargoRunTool;
 use crate::tools::exec::flutter::FlutterRunTool;
 use crate::tools::exec::git::GitRunTool;
@@ -128,7 +128,7 @@ async fn serve_http(listen: SocketAddr) -> anyhow::Result<()> {
 struct McpAgentHandler {
     lights: LightsController,
     qemu: RdkQemuManager,
-    context: Mutex<Option<Arc<McpAgentContext>>>,
+    path_resolver: Mutex<Option<PathResolver>>,
     init_context: OnceLock<RequestContext<RoleServer>>,
 }
 
@@ -139,7 +139,7 @@ impl McpAgentHandler {
             lights,
             qemu,
             init_context: Default::default(),
-            context: Default::default(),
+            path_resolver: Default::default(),
         })
     }
 
@@ -155,20 +155,22 @@ impl McpAgentHandler {
     }
 
     ////////////////////////////////////////////////////////////////////////////////
-    async fn try_get_context(&self) -> Result<Arc<McpAgentContext>, ErrorData> {
-        let context_cell = &mut *self.context.lock().await;
-        if let Some(context) = context_cell {
-            return Ok(context.clone());
-        }
+    async fn try_get_context(&self) -> Result<McpAgentContext, ErrorData> {
+        let path_resolver_cell = &mut *self.path_resolver.lock().await;
+        let path_resolver = match path_resolver_cell {
+            Some(e) => e.clone(),
+            None => {
+                let init_context = self
+                    .init_context
+                    .get()
+                    .ok_or_else(|| mcp_internal_error("init context is missing"))?;
 
-        let init_context = self.init_context.get().ok_or_else(|| {
-            let message = "init context is missing";
-            error!("{message}");
-            ErrorData::internal_error(message, None)
-        })?;
+                let path_resolver = McpAgentContext::prepare_path_resolver(init_context).await?;
+                path_resolver_cell.insert(path_resolver).clone()
+            }
+        };
 
-        let context = McpAgentContext::new(init_context, self.lights.clone()).await?;
-        Ok(context_cell.insert(Arc::new(context)).clone())
+        Ok(McpAgentContext::new(path_resolver, self.lights.clone()))
     }
 }
 

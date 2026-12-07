@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use base64::Engine;
+use mcp_permissions::PermissionsGroup;
 use rmcp::ErrorData;
 use rmcp::model::{AnnotateAble, Content, RawAudioContent, RawContent, ResourceContents};
 use rmcp::schemars::{self, JsonSchema};
@@ -9,7 +10,6 @@ use tracing::error;
 
 use crate::context::McpAgentContext;
 use crate::helpers::mime::mime_type;
-use crate::permissions::PermissionsGroup;
 
 ////////////////////////////////////////////////////////////////////////////////
 #[derive(Debug, Deserialize, JsonSchema)]

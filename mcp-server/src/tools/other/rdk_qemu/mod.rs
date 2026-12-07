@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use instance::RdkQemuInstance;
+use mcp_permissions::PermissionsGroup;
 use rmcp::schemars::{self, JsonSchema};
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData, RoleServer};
@@ -19,7 +20,6 @@ use tracing::debug;
 use crate::context::McpAgentContext;
 use crate::helpers::errors::McpResult;
 use crate::mcp_internal_error;
-use crate::permissions::PermissionsGroup;
 use crate::tools::other::rdk_qemu::files::RdkQemuFiles;
 
 ////////////////////////////////////////////////////////////////////////////////

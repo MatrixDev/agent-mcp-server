@@ -2,13 +2,13 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
 use glob::MatchOptions;
+use mcp_permissions::PermissionsGroup;
 use rmcp::ErrorData;
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use tracing::error;
 
 use crate::context::McpAgentContext;
-use crate::permissions::PermissionsGroup;
 
 /// Cap on returned paths, so a broad pattern cannot flood the model context.
 const MAX_RESULTS: usize = 1000;

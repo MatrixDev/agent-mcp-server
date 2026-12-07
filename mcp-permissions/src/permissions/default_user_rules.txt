@@ -1,0 +1,9 @@
+# {+|-|!-}{r|w}:{path_glob}, first matching rule wins
+# write implies read, `!-` denies globally and can't be overridden
+
+!-r:~/.cargo/credentials*
+!-r:./**/.git/**
+
++w:./**
++r:~/.cargo/**
++r:~/.claude/**

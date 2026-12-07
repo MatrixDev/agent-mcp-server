@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use mcp_permissions::PermissionsGroup;
 use regex::{Regex, RegexBuilder};
 use rmcp::ErrorData;
 use rmcp::schemars::{self, JsonSchema};
@@ -7,7 +8,6 @@ use serde::Deserialize;
 use tracing::error;
 
 use crate::context::McpAgentContext;
-use crate::permissions::PermissionsGroup;
 use crate::tools::fs::glob::GlobTool;
 
 ////////////////////////////////////////////////////////////////////////////////
