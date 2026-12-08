@@ -7,7 +7,9 @@ directly (without spawning a terminal shell) and returns their combined stdout/s
 Two transports are built in:
 
 - **HTTP** (default) — streamable HTTP on `0.0.0.0:9999`, served at `http://localhost:9999/mcp`.
-- **stdio** — run the binary with the `stdio` argument.
+- **stdio** — run the binary with the `stdio` argument. Stdio carries no HTTP headers, so
+  there is no workspace root and the tools that resolve paths fail (see
+  [Working directory](#working-directory)).
 
 Build it with `cargo build --release`; the binary is produced at `target/release/mcp-server`.
 
@@ -19,17 +21,16 @@ Every tool resolves paths against a single **workspace root**, which also anchor
 permission filter. Relative paths are joined to it, `~` expands to the home directory, and
 absolute paths are used as-is; symlinks are then resolved.
 
-The server picks the root per connection, in this order:
+The root comes from the **`x-mcp-workspace-root` HTTP header**, read on every request and
+canonicalized. Set it in the client's MCP config to the project directory the agent works in;
+with a variable such as `${PWD}`, one global entry serves every project (see
+[Claude CLI](#claude-cli)).
 
-1. **`x-mcp-workspace-root` HTTP header** — if present on the request, its (canonicalized)
-   value is used. This is the preferred mechanism for the HTTP transport; set it to the
-   project directory the agent is working in.
-2. **MCP `roots/list`** — if the header is missing or invalid, the server calls back to the
-   client (`roots/list`) and uses the first `file://` root it advertises.
-
-Over **stdio** there is no HTTP header, so the client must advertise a root via `roots/list`.
-If neither a header nor a usable root is available, path resolution fails and the tools
-cannot run.
+MCP roots (`roots/list`) are not used: they are deprecated by
+[SEP-2577](https://github.com/modelcontextprotocol/modelcontextprotocol/pull/2577), and the
+`2026-07-28` protocol forbids server-to-client requests. If the header is missing or does not
+name an existing directory, path resolution fails and the tool returns an error naming the
+reason. Over **stdio** there is no header at all.
 
 ### File system
 
@@ -93,21 +94,41 @@ Controls WLED devices discovered on the local network.
 
 ## Harness config
 
-Use the **HTTP** transport (`http://localhost:9999/mcp`) when the server is already running,
-or the **stdio** transport when you want the harness to spawn the binary itself. For stdio,
-always use an **absolute path** to the binary and pass the `stdio` argument.
+Use the **HTTP** transport (`http://localhost:9999/mcp`) and send the
+`x-mcp-workspace-root` header; without it the path-based tools cannot run. The **stdio**
+configs below spawn the binary themselves (always with an **absolute path** and the `stdio`
+argument), but they have no workspace root for now.
 
 ### Claude CLI
 
-Add the server with `claude mcp add`:
+Add the server once at user scope, with the session's working directory as the workspace
+header. Keep the single quotes: they stop the shell from expanding `${PWD}` at add time, so
+Claude Code expands it itself when each session starts.
 
 ```sh
 # HTTP (server already running on :9999)
-claude mcp add --transport http mdev http://localhost:9999/mcp
+claude mcp add --transport http --scope user mdev http://localhost:9999/mcp \
+  --header 'x-mcp-workspace-root: ${PWD}'
 
-# stdio (CLI spawns the binary)
+# stdio (CLI spawns the binary; no workspace root, see above)
 claude mcp add mdev /absolute/path/to/mcp-server/target/release/mcp-server stdio
 ```
+
+The equivalent entry in the top-level `mcpServers` of `~/.claude.json`:
+
+```json
+{
+  "mcpServers": {
+    "mdev": {
+      "type": "http",
+      "url": "http://localhost:9999/mcp",
+      "headers": { "x-mcp-workspace-root": "${PWD}" }
+    }
+  }
+}
+```
+
+The value is fixed when the session starts, so `/cd` inside a session does not change it.
 
 List or remove it with `claude mcp list` / `claude mcp remove mdev`.
 
@@ -175,7 +196,8 @@ looser default scoped you have to name them individually as `mcp:mdev:<tool>` un
 ### opencode
 
 opencode reads MCP servers from `opencode.json` (project root or `~/.config/opencode/`).
-It supports both a `remote` (HTTP) and a `local` (stdio) server type:
+It supports both a `remote` (HTTP) and a `local` (stdio) server type. For `remote`, add the
+`x-mcp-workspace-root` header (opencode's `headers` field) set to the project directory:
 
 ```json
 {

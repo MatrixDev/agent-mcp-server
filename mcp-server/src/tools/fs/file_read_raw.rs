@@ -3,7 +3,7 @@ use std::path::Path;
 use base64::Engine;
 use mcp_permissions::PermissionsGroup;
 use rmcp::ErrorData;
-use rmcp::model::{AnnotateAble, Content, RawAudioContent, RawContent, ResourceContents};
+use rmcp::model::{ContentBlock, ResourceContents};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 use tracing::error;
@@ -19,7 +19,7 @@ pub struct FileReadRawTool {
 }
 
 impl FileReadRawTool {
-    pub async fn handle(self, context: &McpAgentContext) -> Result<Content, ErrorData> {
+    pub async fn handle(self, context: &McpAgentContext) -> Result<ContentBlock, ErrorData> {
         const MAX_RAW_BYTES: u64 = 10 * 1024 * 1024;
 
         let path = context.resolve_path(&self.path).await?;
@@ -47,13 +47,13 @@ impl FileReadRawTool {
 }
 
 ////////////////////////////////////////////////////////////////////////////////
-fn into_content(path: &Path, mime_type: String, data: String) -> Content {
+fn into_content(path: &Path, mime_type: String, data: String) -> ContentBlock {
     if mime_type.starts_with("image/") {
-        Content::image(data, mime_type)
+        ContentBlock::image(data, mime_type)
     } else if mime_type.starts_with("audio/") {
-        RawContent::Audio(RawAudioContent { data, mime_type }).no_annotation()
+        ContentBlock::audio(data, mime_type)
     } else {
         let uri = format!("file://{}", path.display());
-        Content::resource(ResourceContents::blob(data, uri).with_mime_type(mime_type))
+        ContentBlock::resource(ResourceContents::blob(data, uri).with_mime_type(mime_type))
     }
 }

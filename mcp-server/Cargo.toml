@@ -4,26 +4,27 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-mcp-permissions = { path = "../mcp-permissions" }
-mcp-qemu-agent-proto = { path = "../mcp-qemu-agent-proto" }
-rmcp = { version = "1.7.0", features = ["server", "transport-streamable-http-server"] }
-base64 = "0.23.1"
-mime_guess = "2.0"
-infer = { version = "0.22", default-features = false, features = ["alloc"] }
-tokio = { version = "1.52.3", features = ["full"] }
-serde = { version = "1.0.228", features = ["derive"] }
-serde_json = "1.0.150"
-mdns-sd = "0.21.4"
-reqwest = { version = "0.13.4", default-features = false, features = ["json"] }
-anyhow = "1"
-glob = "0.3.3"
-axum = "0.8"
-http = "1"
-rand = "0.10.3"
-regex = "1.12.4"
-tracing = "0.1.44"
-tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
-clap = { version = "4", features = ["derive"] }
-scopeguard = "1.2.0"
-parking_lot = "0.12.5"
-libc = "0.2"
+mcp-permissions = { workspace = true }
+mcp-qemu-agent-proto = { workspace = true }
+
+rmcp = { workspace = true, features = ["server", "transport-streamable-http-server"] }
+base64 = { workspace = true }
+mime_guess = { workspace = true }
+infer = { workspace = true, features = ["alloc"] }
+tokio = { workspace = true, features = ["full"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+mdns-sd = { workspace = true }
+reqwest = { workspace = true, features = ["json"] }
+anyhow = { workspace = true }
+glob = { workspace = true }
+axum = { workspace = true }
+http = { workspace = true }
+rand = { workspace = true }
+regex = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["env-filter"] }
+clap = { workspace = true, features = ["derive"] }
+scopeguard = { workspace = true }
+parking_lot = { workspace = true }
+libc = { workspace = true }

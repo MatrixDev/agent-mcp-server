@@ -4,3 +4,4 @@
 *.iml
 /qemu-rdk*
 /mcp-resources
+.DS_Store

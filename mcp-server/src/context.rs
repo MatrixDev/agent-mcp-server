@@ -2,11 +2,12 @@ use std::path::{Path, PathBuf};
 
 use anyhow::anyhow;
 use mcp_permissions::{PathResolver, Permissions, PermissionsGroup};
+use rmcp::RoleServer;
 use rmcp::service::RequestContext;
-use rmcp::{ErrorData, RoleServer};
 use tokio::sync::OnceCell;
-use tracing::{debug, error, warn};
 
+use crate::helpers::errors::McpResult;
+use crate::mcp_internal_error;
 use crate::tools::lights::controller::LightsController;
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -18,8 +19,6 @@ pub struct McpAgentContext {
 }
 
 impl McpAgentContext {
-    const HEADER_WORKSPACE_ROOT: &'static str = "x-mcp-workspace-root";
-
     ////////////////////////////////////////////////////////////////////////////////
     pub fn new(path_resolver: PathResolver, lights: LightsController) -> Self {
         Self {
@@ -30,95 +29,57 @@ impl McpAgentContext {
     }
 
     ////////////////////////////////////////////////////////////////////////////////
-    pub async fn prepare_path_resolver(context: &RequestContext<RoleServer>) -> Result<PathResolver, ErrorData> {
-        Self::try_prepare_path_resolver(context).await.map_err(|e| {
-            let message = format!("failed to initialize path resolver: {e}");
-            error!("{message}");
-            ErrorData::internal_error(message, None)
-        })
+    pub async fn prepare_path_resolver(context: &RequestContext<RoleServer>) -> McpResult<PathResolver> {
+        read_workspace_root_header(context)
+            .await
+            .and_then(PathResolver::new)
+            .map_err(|e| mcp_internal_error!("failed to initialize path resolver: {e}"))
     }
 
     ////////////////////////////////////////////////////////////////////////////////
-    pub async fn resolve_path(&self, path: impl AsRef<Path>) -> Result<PathBuf, ErrorData> {
-        self.path_resolver.resolve(path).await.map_err(|e| {
-            let message = format!("resolve_path failed: {e}");
-            error!("{message}");
-            ErrorData::invalid_request(e.to_string(), None)
-        })
+    pub async fn resolve_path(&self, path: impl AsRef<Path>) -> McpResult<PathBuf> {
+        self.path_resolver
+            .resolve(path)
+            .await
+            .map_err(|e| mcp_internal_error!("resolve_path failed: {e}"))
     }
 
     ////////////////////////////////////////////////////////////////////////////////
-    pub async fn check_permissions(&self, group: PermissionsGroup, path: impl AsRef<Path>) -> Result<(), ErrorData> {
+    pub async fn check_permissions(&self, group: PermissionsGroup, path: impl AsRef<Path>) -> McpResult<()> {
         let permissions = self
             .permissions
             .get_or_try_init(|| Permissions::load(self.path_resolver.clone()))
             .await
-            .map_err(|e| {
-                let message = format!("failed to load permissions: {e}");
-                error!("{message}");
-                ErrorData::invalid_request(message, None)
-            })?;
+            .map_err(|e| mcp_internal_error!("failed to load permissions: {e}"))?;
 
-        permissions.check(group, path).await.map_err(|e| {
-            let message = format!("permissions denied: {e}");
-            error!("{message}");
-            ErrorData::invalid_request(message, None)
-        })
-    }
-
-    ////////////////////////////////////////////////////////////////////////////////
-    async fn try_prepare_path_resolver(context: &RequestContext<RoleServer>) -> anyhow::Result<PathResolver> {
-        let workspace_root = match Self::read_workspace_root_header(context).await {
-            Ok(e) => e,
-            Err(e) => {
-                warn!("read_workspace_root_header failed: {e}");
-                Self::fetch_peer_list_roots(context).await?
-            }
-        };
-
-        PathResolver::new(workspace_root)
-    }
-
-    ////////////////////////////////////////////////////////////////////////////////
-    async fn read_workspace_root_header(context: &RequestContext<RoleServer>) -> anyhow::Result<PathBuf> {
-        let request_parts = context
-            .extensions
-            .get::<http::request::Parts>()
-            .ok_or_else(|| anyhow!("failed to parse request http parts"))?;
-
-        let workspace_root = request_parts
-            .headers
-            .get(Self::HEADER_WORKSPACE_ROOT)
-            .ok_or_else(|| anyhow!("{} header is missing", Self::HEADER_WORKSPACE_ROOT))?;
-
-        let workspace_root = workspace_root
-            .to_str()
-            .map_err(|e| anyhow!("{} header is invalid: {e}", Self::HEADER_WORKSPACE_ROOT))?;
-
-        let workspace_root = tokio::fs::canonicalize(workspace_root)
+        permissions
+            .check(group, path)
             .await
-            .map_err(|e| anyhow!("failed to canonicalize workspace root {workspace_root}: {e}"))?;
-
-        Ok(workspace_root)
+            .map_err(|e| mcp_internal_error!("permissions denied: {e}"))
     }
+}
 
-    ////////////////////////////////////////////////////////////////////////////////
-    #[allow(deprecated)]
-    async fn fetch_peer_list_roots(context: &RequestContext<RoleServer>) -> anyhow::Result<PathBuf> {
-        debug!("fetching list_roots");
+////////////////////////////////////////////////////////////////////////////////
+async fn read_workspace_root_header(context: &RequestContext<RoleServer>) -> anyhow::Result<PathBuf> {
+    const HEADER_WORKSPACE_ROOT: &'static str = "x-mcp-workspace-root";
 
-        let roots = context.peer.list_roots();
-        let roots = roots.await.map_err(|e| anyhow!("list_roots failed: {e}"))?;
-        debug!("roots = {roots:#?}");
+    let request_parts = context
+        .extensions
+        .get::<http::request::Parts>()
+        .ok_or_else(|| anyhow!("failed to parse request http parts"))?;
 
-        let root = &mut roots.roots.iter().filter_map(|e| e.uri.strip_prefix("file://"));
-        let root = root.next().ok_or_else(|| anyhow!("no root found"))?;
-        debug!("selected root = {root:#?}");
+    let workspace_root = request_parts
+        .headers
+        .get(HEADER_WORKSPACE_ROOT)
+        .ok_or_else(|| anyhow!("{} header is missing", HEADER_WORKSPACE_ROOT))?;
 
-        let workspace_root = tokio::fs::canonicalize(root)
-            .await
-            .map_err(|e| anyhow!("failed to canonicalize workspace root {root}: {e}"))?;
+    let workspace_root = workspace_root
+        .to_str()
+        .map_err(|e| anyhow!("{} header is invalid: {e}", HEADER_WORKSPACE_ROOT))?;
 
-        Ok(workspace_root)
-    }
+    let workspace_root = tokio::fs::canonicalize(workspace_root)
+        .await
+        .map_err(|e| anyhow!("failed to canonicalize workspace root {workspace_root}: {e}"))?;
+
+    Ok(workspace_root)
 }

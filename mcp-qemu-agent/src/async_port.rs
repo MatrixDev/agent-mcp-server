@@ -31,7 +31,7 @@ impl AsyncPort {
             .open(path)?;
 
         Ok(Self {
-            port: Arc::new(AsyncFd::new(file)?),
+            port: Arc::new(unsafe { AsyncFd::register(file)? }),
         })
     }
 }

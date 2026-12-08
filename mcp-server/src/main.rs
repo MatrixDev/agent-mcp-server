@@ -3,25 +3,22 @@ mod helpers;
 mod tools;
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
-use mcp_permissions::PathResolver;
 use rmcp::handler::server::wrapper::Parameters;
-use rmcp::model::{Content, InitializeRequestParams, InitializeResult};
+use rmcp::model::ContentBlock;
 use rmcp::service::RequestContext;
 use rmcp::transport::StreamableHttpServerConfig;
 use rmcp::transport::streamable_http_server::StreamableHttpService;
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt, tool, tool_handler, tool_router};
-use tokio::sync::Mutex;
 use tracing::{info, instrument};
 use tracing_subscriber::fmt::format::FmtSpan;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
 use crate::context::McpAgentContext;
-use crate::helpers::errors::mcp_internal_error;
 use crate::tools::exec::cargo::CargoRunTool;
 use crate::tools::exec::flutter::FlutterRunTool;
 use crate::tools::exec::git::GitRunTool;
@@ -108,8 +105,8 @@ async fn serve_stdio() -> anyhow::Result<()> {
 #[instrument(skip_all, "serve_http")]
 async fn serve_http(listen: SocketAddr) -> anyhow::Result<()> {
     let lights = LightsController::new()?;
-    // shared across sessions, the guest ssh port allows a single qemu instance at a time
     let qemu = RdkQemuManager::default();
+
     let service = StreamableHttpService::new(
         move || McpAgentHandler::new(lights.clone(), qemu.clone()),
         Arc::new(LocalSessionManager::default()),
@@ -128,63 +125,23 @@ async fn serve_http(listen: SocketAddr) -> anyhow::Result<()> {
 struct McpAgentHandler {
     lights: LightsController,
     qemu: RdkQemuManager,
-    path_resolver: Mutex<Option<PathResolver>>,
-    init_context: OnceLock<RequestContext<RoleServer>>,
 }
 
 impl McpAgentHandler {
     ////////////////////////////////////////////////////////////////////////////////
     pub fn new(lights: LightsController, qemu: RdkQemuManager) -> std::io::Result<Self> {
-        Ok(Self {
-            lights,
-            qemu,
-            init_context: Default::default(),
-            path_resolver: Default::default(),
-        })
+        Ok(Self { lights, qemu })
     }
 
     ////////////////////////////////////////////////////////////////////////////////
-    async fn do_initialize(
-        &self,
-        request: InitializeRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> Result<InitializeResult, ErrorData> {
-        info!("client: {} v{}", request.client_info.name, request.client_info.version);
-        self.init_context.get_or_init(|| context);
-        Ok(self.get_info())
-    }
-
-    ////////////////////////////////////////////////////////////////////////////////
-    async fn try_get_context(&self) -> Result<McpAgentContext, ErrorData> {
-        let path_resolver_cell = &mut *self.path_resolver.lock().await;
-        let path_resolver = match path_resolver_cell {
-            Some(e) => e.clone(),
-            None => {
-                let init_context = self
-                    .init_context
-                    .get()
-                    .ok_or_else(|| mcp_internal_error("init context is missing"))?;
-
-                let path_resolver = McpAgentContext::prepare_path_resolver(init_context).await?;
-                path_resolver_cell.insert(path_resolver).clone()
-            }
-        };
-
+    async fn try_get_context(&self, request: &RequestContext<RoleServer>) -> Result<McpAgentContext, ErrorData> {
+        let path_resolver = McpAgentContext::prepare_path_resolver(request).await?;
         Ok(McpAgentContext::new(path_resolver, self.lights.clone()))
     }
 }
 
 #[tool_handler(router = Self::tool_router())]
-impl ServerHandler for McpAgentHandler {
-    #[instrument(skip_all, "initialize")]
-    async fn initialize(
-        &self,
-        request: InitializeRequestParams,
-        context: RequestContext<RoleServer>,
-    ) -> Result<InitializeResult, ErrorData> {
-        self.do_initialize(request, context).await
-    }
-}
+impl ServerHandler for McpAgentHandler {}
 
 #[tool_router]
 impl McpAgentHandler {
@@ -194,25 +151,37 @@ impl McpAgentHandler {
 
     #[tool(description = "Read a file, returns content range with numbered lines")]
     #[instrument(skip_all, "tool/read_file")]
-    pub async fn read_file(&self, args: Parameters<FileReadTool>) -> Result<String, ErrorData> {
+    pub async fn read_file(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<FileReadTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
     #[tool(description = "Read any binary file (image, audio, blob) and return it base64-encoded with its mime type")]
     #[instrument(skip_all, "tool/read_file_raw")]
-    pub async fn read_raw(&self, args: Parameters<FileReadRawTool>) -> Result<Content, ErrorData> {
+    pub async fn read_raw(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<FileReadRawTool>,
+    ) -> Result<ContentBlock, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
     #[tool(description = "Write a file, overwriting any existing contents")]
     #[instrument(skip_all, "tool/write_file")]
-    pub async fn write_file(&self, args: Parameters<FileWriteTool>) -> Result<String, ErrorData> {
+    pub async fn write_file(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<FileWriteTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
@@ -222,49 +191,73 @@ impl McpAgentHandler {
                        All edits refer to the file as it is before this call, in any order, and are \
                        applied together or not at all. Empty old_text inserts new_text before `line`.")]
     #[instrument(skip_all, "tool/edit_file")]
-    pub async fn edit_file(&self, args: Parameters<FileEditTool>) -> Result<String, ErrorData> {
+    pub async fn edit_file(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<FileEditTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
     #[tool(description = "Move or rename a file or directory")]
     #[instrument(skip_all, "tool/move_file")]
-    pub async fn move_file(&self, args: Parameters<FileMoveTool>) -> Result<String, ErrorData> {
+    pub async fn move_file(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<FileMoveTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
     #[tool(description = "List the entries of a directory")]
     #[instrument(skip_all, "tool/list_directory")]
-    pub async fn list_directory(&self, args: Parameters<DirectoryListTool>) -> Result<String, ErrorData> {
+    pub async fn list_directory(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<DirectoryListTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
     #[tool(description = "Create a directory, including parents")]
     #[instrument(skip_all, "tool/make_directory")]
-    pub async fn make_directory(&self, args: Parameters<DirectoryMakeTool>) -> Result<String, ErrorData> {
+    pub async fn make_directory(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<DirectoryMakeTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
     #[tool(description = "Find files by glob pattern, eg \"**/*.rs\" or \"src/*.toml\"")]
     #[instrument(skip_all, "tool/glob")]
-    pub async fn glob(&self, args: Parameters<GlobTool>) -> Result<String, ErrorData> {
+    pub async fn glob(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<GlobTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
     #[tool(description = "Search file contents with a regular expression and return matching lines")]
     #[instrument(skip_all, "tool/grep")]
-    pub async fn grep(&self, args: Parameters<GrepTool>) -> Result<String, ErrorData> {
+    pub async fn grep(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<GrepTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
@@ -280,7 +273,7 @@ impl McpAgentHandler {
         args: Parameters<CargoRunTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request).await
     }
 
@@ -296,7 +289,7 @@ impl McpAgentHandler {
         args: Parameters<GradleRunTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request).await
     }
 
@@ -312,7 +305,7 @@ impl McpAgentHandler {
         args: Parameters<FlutterRunTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request, "build").await
     }
 
@@ -328,7 +321,7 @@ impl McpAgentHandler {
         args: Parameters<GitRunTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request, "diff").await
     }
 
@@ -344,7 +337,7 @@ impl McpAgentHandler {
         args: Parameters<GithubCliTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request, &["issue", "view"]).await
     }
 
@@ -356,7 +349,7 @@ impl McpAgentHandler {
         args: Parameters<GithubCliTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request, &["pr", "view"]).await
     }
 
@@ -366,17 +359,25 @@ impl McpAgentHandler {
 
     #[tool(description = "Returns information about available smart lights")]
     #[instrument(skip_all, "tool/lights_info")]
-    async fn lights_info(&self, args: Parameters<LightsInfoTool>) -> Result<String, ErrorData> {
+    async fn lights_info(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<LightsInfoTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
     #[tool(description = "Sets smart light with provided id to requested color")]
     #[instrument(skip_all, "tool/lights_set_color")]
-    async fn lights_set_color(&self, args: Parameters<LightsSetColorTool>) -> Result<String, ErrorData> {
+    async fn lights_set_color(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<LightsSetColorTool>,
+    ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context).await
     }
 
@@ -392,7 +393,7 @@ impl McpAgentHandler {
         args: Parameters<BpiR4SshTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request).await
     }
 
@@ -404,7 +405,7 @@ impl McpAgentHandler {
         args: Parameters<BpiR4ScpTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request).await
     }
 
@@ -416,7 +417,7 @@ impl McpAgentHandler {
         args: Parameters<RdkDockerBashTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request).await
     }
 
@@ -428,7 +429,7 @@ impl McpAgentHandler {
         args: Parameters<LimaBashTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request).await
     }
 
@@ -440,7 +441,7 @@ impl McpAgentHandler {
         args: Parameters<RdkQemuStartTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
-        let context = self.try_get_context().await?;
+        let context = self.try_get_context(&request).await?;
         args.0.handle(&context, &request, &self.qemu).await
     }
 
