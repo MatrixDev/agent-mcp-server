@@ -216,8 +216,11 @@ impl McpAgentHandler {
         args.0.handle(&context).await
     }
 
-    #[tool(description = "Replace the line range [start_line, end_line) with new text, \
-                       both 1-based, end_line exclusive and optional (omit it to insert)")]
+    #[tool(description = "Edit a file with one or more edits. Each edit replaces whole lines: \
+                       old_text must match the file starting exactly at `line` (1-based, as shown by \
+                       read_file), ignoring only trailing whitespace, otherwise the call fails. \
+                       All edits refer to the file as it is before this call, in any order, and are \
+                       applied together or not at all. Empty old_text inserts new_text before `line`.")]
     #[instrument(skip_all, "tool/edit_file")]
     pub async fn edit_file(&self, args: Parameters<FileEditTool>) -> Result<String, ErrorData> {
         info!("started: {args:#?}");

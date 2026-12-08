@@ -19,3 +19,10 @@ macro_rules! mcp_internal_error {
         $crate::helpers::errors::mcp_internal_error(message)
     }}
 }
+////////////////////////////////////////////////////////////////////////////////
+#[macro_export]
+macro_rules! mcp_internal_bail {
+    ($($arg:tt)*) => {{
+        return Err($crate::mcp_internal_error!($($arg)*))
+    }}
+}
