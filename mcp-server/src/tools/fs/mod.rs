@@ -1,5 +1,7 @@
+pub mod directory_delete;
 pub mod directory_list;
 pub mod directory_make;
+pub mod file_delete;
 pub mod file_edit;
 pub mod file_move;
 pub mod file_read;

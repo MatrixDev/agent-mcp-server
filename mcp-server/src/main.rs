@@ -24,8 +24,10 @@ use crate::tools::exec::flutter::FlutterRunTool;
 use crate::tools::exec::git::GitRunTool;
 use crate::tools::exec::github::GithubCliTool;
 use crate::tools::exec::gradle::GradleRunTool;
+use crate::tools::fs::directory_delete::DirectoryDeleteTool;
 use crate::tools::fs::directory_list::DirectoryListTool;
 use crate::tools::fs::directory_make::DirectoryMakeTool;
+use crate::tools::fs::file_delete::FileDeleteTool;
 use crate::tools::fs::file_edit::FileEditTool;
 use crate::tools::fs::file_move::FileMoveTool;
 use crate::tools::fs::file_read::FileReadTool;
@@ -213,6 +215,18 @@ impl McpAgentHandler {
         args.0.handle(&context).await
     }
 
+    #[tool(description = "Delete a single file, directories are rejected")]
+    #[instrument(skip_all, "tool/delete_file")]
+    pub async fn delete_file(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<FileDeleteTool>,
+    ) -> Result<String, ErrorData> {
+        info!("started: {args:#?}");
+        let context = self.try_get_context(&request).await?;
+        args.0.handle(&context).await
+    }
+
     #[tool(description = "List the entries of a directory")]
     #[instrument(skip_all, "tool/list_directory")]
     pub async fn list_directory(
@@ -231,6 +245,18 @@ impl McpAgentHandler {
         &self,
         request: RequestContext<RoleServer>,
         args: Parameters<DirectoryMakeTool>,
+    ) -> Result<String, ErrorData> {
+        info!("started: {args:#?}");
+        let context = self.try_get_context(&request).await?;
+        args.0.handle(&context).await
+    }
+
+    #[tool(description = "Delete an empty directory, fails if it has any entries")]
+    #[instrument(skip_all, "tool/delete_directory")]
+    pub async fn delete_directory(
+        &self,
+        request: RequestContext<RoleServer>,
+        args: Parameters<DirectoryDeleteTool>,
     ) -> Result<String, ErrorData> {
         info!("started: {args:#?}");
         let context = self.try_get_context(&request).await?;
