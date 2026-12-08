@@ -6,4 +6,11 @@
 
 +w:./**
 +r:~/.cargo/**
+
+# claude
 +r:~/.claude/**
++r:~/.claude.json
+
+# opencode
++r:~/.config/opencode/**
++r:~/.local/share/opencode/**
